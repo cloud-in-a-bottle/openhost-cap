@@ -42,7 +42,7 @@ RUN apt-get update \
 # The setup script is fetched at a fixed nodesource/distributions commit and the
 # nodejs package pinned to an exact version; bump NODEJS_VERSION deliberately.
 ARG NODESOURCE_REF=c6e581b0d24e5d043476ddb947d70e6fe10e83c9
-ARG NODEJS_VERSION=24.22.2-1nodesource1
+ARG NODEJS_VERSION=24.23.0-1nodesource1
 RUN curl -fsSL "https://raw.githubusercontent.com/nodesource/distributions/${NODESOURCE_REF}/scripts/deb/setup_24.x" -o /tmp/setup_node.sh \
     && echo "6e3d580f5bd7ccf2aa1e8df8d35c60d78e873c3ff8beb282c9bebd914904ad72  /tmp/setup_node.sh" | sha256sum -c - \
     && bash /tmp/setup_node.sh && rm /tmp/setup_node.sh \
