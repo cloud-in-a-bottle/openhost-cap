@@ -40,8 +40,8 @@ RUN printf 'WEB_URL=http://localhost:3000\nNEXT_PUBLIC_DOCKER_BUILD=true\n' > .e
     && bun install --frozen-lockfile
 ENV NEXT_PUBLIC_DOCKER_BUILD=true NEXT_PUBLIC_WEB_URL=http://localhost:3000 NEXT_TELEMETRY_DISABLED=1
 # Cloud in a Bottle builds the image within the app's memory_mb (4 GB): keep Node's heap
-# well under it (Turbopack's native memory comes on top), with one build worker (patches/0003).
-RUN NODE_OPTIONS=--max-old-space-size=2048 bun run build:web \
+# under it; patches/0003 builds with webpack in one process (Turbopack needs more).
+RUN NODE_OPTIONS=--max-old-space-size=3072 bun run build:web \
     && mkdir -p /app/apps/web/.next \
     && cp -a apps/web/.next/standalone/. /app/ \
     && cp -a apps/web/.next/static /app/apps/web/.next/static \

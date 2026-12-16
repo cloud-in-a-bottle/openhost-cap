@@ -1,0 +1,33 @@
+Build within the app's memory_mb (Cloud in a Bottle caps image builds at it): Turbopack
+needs more than 4 GB for this app, so build with webpack, in-process, with its memory
+optimizations and one static-generation worker. Build-only; no runtime change.
+
+diff --git a/apps/web/next.config.mjs b/apps/web/next.config.mjs
+index 3acae75b0..8fa84cacc 100644
+--- a/apps/web/next.config.mjs
++++ b/apps/web/next.config.mjs
+@@ -73,6 +73,11 @@ const nextConfig = {
+ 			"date-fns",
+ 		],
+ 		turbopackFileSystemCacheForDev: true,
++		// Build within the app's memory_mb (Cloud in a Bottle caps image builds at
++		// it): one worker, webpack in-process with its memory optimizations.
++		cpus: 1,
++		webpackBuildWorker: false,
++		webpackMemoryOptimizations: true,
+ 	},
+ 	images: {
+ 		remotePatterns: [
+diff --git a/apps/web/package.json b/apps/web/package.json
+index 4cf91c100..24eb6fa6a 100644
+--- a/apps/web/package.json
++++ b/apps/web/package.json
+@@ -5,7 +5,7 @@
+ 	"scripts": {
+ 		"dev": "cross-env NODE_OPTIONS=--disable-warning=DEP0169 dotenv -e ../../.env -- next dev",
+ 		"build": "next build --turbopack",
+-		"build:web": "next build --turbopack",
++		"build:web": "next build --webpack",
+ 		"build:docker": "cd ../.. && docker build -t cap-web-docker . --no-cache --progress=plain",
+ 		"start": "cross-env NODE_OPTIONS=--disable-warning=DEP0169 next start",
+ 		"compress-images": "bash tools/compress-images.sh",
