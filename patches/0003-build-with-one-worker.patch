@@ -1,0 +1,17 @@
+Build with one static-generation worker so the build fits in the app's memory_mb
+(Cloud in a Bottle caps image builds at it). Build-only; no runtime change.
+
+diff --git a/apps/web/next.config.mjs b/apps/web/next.config.mjs
+index 3acae75b0..bcb362eab 100644
+--- a/apps/web/next.config.mjs
++++ b/apps/web/next.config.mjs
+@@ -73,6 +73,9 @@ const nextConfig = {
+ 			"date-fns",
+ 		],
+ 		turbopackFileSystemCacheForDev: true,
++		// One static-generation worker, so the build fits the app's memory_mb
++		// (Cloud in a Bottle caps image builds at it).
++		cpus: 1,
+ 	},
+ 	images: {
+ 		remotePatterns: [
