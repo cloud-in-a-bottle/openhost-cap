@@ -1,0 +1,25 @@
+Hide the sidebar usage/"Cap Pro" button off Cap Cloud (self-hosting has no plans).
+From CarlKho-Minerva/cap@carl/openhost-selfhost (60e1bbe2b).
+
+diff --git a/apps/web/app/(org)/dashboard/_components/Navbar/Items.tsx b/apps/web/app/(org)/dashboard/_components/Navbar/Items.tsx
+index d20634530..a83011ef0 100644
+--- a/apps/web/app/(org)/dashboard/_components/Navbar/Items.tsx
++++ b/apps/web/app/(org)/dashboard/_components/Navbar/Items.tsx
+@@ -465,10 +465,13 @@ const AdminNavItems = ({ toggleMobileNav }: Props) => {
+ 						</div>
+ 					</div>
+ 					<div className="pt-2 pb-4 w-full shrink-0">
+-						<UsageButton
+-							toggleMobileNav={() => toggleMobileNav?.()}
+-							subscribed={user.isPro}
+-						/>
++						{/* Billing and upgrade UI is Cap Cloud only: self-hosting has no plans. */}
++						{buildEnv.NEXT_PUBLIC_IS_CAP && (
++							<UsageButton
++								toggleMobileNav={() => toggleMobileNav?.()}
++								subscribed={user.isPro}
++							/>
++						)}
+ 						{buildEnv.NEXT_PUBLIC_IS_CAP && (
+ 							<div className="flex justify-center items-center mt-2">
+ 								<Link

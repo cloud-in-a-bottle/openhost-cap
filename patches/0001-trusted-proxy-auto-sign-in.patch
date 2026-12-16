@@ -1,0 +1,58 @@
+Sign the owner in automatically on the login page when trusted-proxy auth is configured
+(upstream has the provider since CapSoftware/cap#2060 but no client trigger), instead of
+asking for an email code. From CarlKho-Minerva/cap@carl/openhost-selfhost (60e1bbe2b).
+
+diff --git a/apps/web/app/(org)/login/form.tsx b/apps/web/app/(org)/login/form.tsx
+index 532a5a8c4..def898280 100644
+--- a/apps/web/app/(org)/login/form.tsx
++++ b/apps/web/app/(org)/login/form.tsx
+@@ -71,6 +71,21 @@ export function LoginForm() {
+ 		[next],
+ 	);
+ 
++	const publicEnv = usePublicEnv();
++
++	// Behind a trusted auth proxy that vouches for the owner (eg OpenHost), sign
++	// them in automatically instead of asking for an email code. A failed attempt
++	// lands on ?error and falls back to the normal form, so login can't loop.
++	const trustedProxyAttempted = useRef(false);
++	useEffect(() => {
++		if (!publicEnv.trustedProxyAuthAvailable) return;
++		if (trustedProxyAttempted.current) return;
++		if (searchParams?.get("error")) return;
++		trustedProxyAttempted.current = true;
++		const nextPath = getNextPath();
++		signIn("trusted-proxy", nextPath ? { callbackUrl: nextPath } : undefined);
++	}, [publicEnv.trustedProxyAuthAvailable, searchParams, getNextPath]);
++
+ 	useEffect(() => {
+ 		loginFormMounted.current = true;
+ 		return () => {
+diff --git a/apps/web/app/Layout/AppProviders.tsx b/apps/web/app/Layout/AppProviders.tsx
+index aca591ae7..aa75a2bdf 100644
+--- a/apps/web/app/Layout/AppProviders.tsx
++++ b/apps/web/app/Layout/AppProviders.tsx
+@@ -35,6 +35,11 @@ export async function AppProviders({ children }: PropsWithChildren) {
+ 									serverEnv().OIDC_CLIENT_SECRET
+ 								),
+ 								oidcName: serverEnv().OIDC_NAME || "SSO",
++								trustedProxyAuthAvailable: !!(
++									serverEnv().TRUSTED_PROXY_AUTH_HEADER &&
++									serverEnv().TRUSTED_PROXY_AUTH_EMAIL &&
++									serverEnv().TRUSTED_PROXY_AUTH_SECRET?.trim()
++								),
+ 							}}
+ 						>
+ 							<ReactQueryProvider>
+diff --git a/apps/web/utils/public-env.tsx b/apps/web/utils/public-env.tsx
+index 25da1b0af..8c653579c 100644
+--- a/apps/web/utils/public-env.tsx
++++ b/apps/web/utils/public-env.tsx
+@@ -8,6 +8,7 @@ type PublicEnvContext = {
+ 	workosAuthAvailable: boolean;
+ 	oidcAuthAvailable: boolean;
+ 	oidcName: string;
++	trustedProxyAuthAvailable?: boolean;
+ };
+ 
+ const Context = createContext<PublicEnvContext | null>(null);

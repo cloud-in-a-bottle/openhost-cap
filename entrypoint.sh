@@ -14,10 +14,10 @@ mkdir -p "$APP_DATA" "$ARCHIVE/minio" "$APP_TEMP" /run/mysqld
 
 # --- One-time, persisted secrets (stable across restarts; live on backed-up app_data) ---
 SECRETS="$APP_DATA/secrets.env"
+gen() { node -e "console.log(require('crypto').randomBytes($1).toString('hex'))"; }
 if [ ! -f "$SECRETS" ]; then
   log "generating persistent secrets"
   umask 077
-  gen() { node -e "console.log(require('crypto').randomBytes($1).toString('hex'))"; }
   {
     echo "NEXTAUTH_SECRET=$(gen 32)"
     echo "DATABASE_ENCRYPTION_KEY=$(gen 32)"
@@ -26,6 +26,13 @@ if [ ! -f "$SECRETS" ]; then
     echo "MINIO_ROOT_PASSWORD=$(gen 24)"
     echo "MEDIA_SERVER_WEBHOOK_SECRET=$(gen 32)"
   } > "$SECRETS"
+fi
+# Secrets added after first boot: appended once, so existing installs get them too.
+# TRUSTED_PROXY_AUTH_SECRET: Caddy sends it with the owner's requests; Cap's trusted-proxy
+# sign-in requires it (see the OpenHost SSO section below).
+if ! grep -q '^TRUSTED_PROXY_AUTH_SECRET=' "$SECRETS"; then
+  log "adding TRUSTED_PROXY_AUTH_SECRET to persistent secrets"
+  echo "TRUSTED_PROXY_AUTH_SECRET=$(gen 32)" >> "$SECRETS"
 fi
 # shellcheck disable=SC1090
 set -a; . "$SECRETS"; set +a
@@ -117,8 +124,11 @@ done
 log "starting media-server"
 # exec in the subshell so MS_PID is bun itself (killable on shutdown). Temp/scratch
 # for in-flight transcodes goes to app_temp_data, not the ephemeral container FS.
+# Newer media-servers refuse media on private addresses unless the host is listed;
+# Cap hands it URLs on our loopback MinIO (and its own loopback port), so list that.
 ( cd /opt/media-server && exec env PORT=3456 TMPDIR="$APP_TEMP" \
   MEDIA_SERVER_WEBHOOK_SECRET="$MEDIA_SERVER_WEBHOOK_SECRET" \
+  MEDIA_SERVER_INTERNAL_MEDIA_HOSTS="127.0.0.1" \
   bun run src/index.ts ) &
 MS_PID=$!
 
@@ -161,15 +171,17 @@ export WORKFLOW_LOCAL_BASE_URL="http://127.0.0.1:3000"
 # --- OpenHost SSO (trusted-proxy header auth) ---
 # The OpenHost router authenticates the compute-space owner and injects
 # X-OpenHost-Is-Owner: true on every request (stripping any client-sent copy — the
-# router is the sole authority). Our Cap fork's "trusted-proxy" NextAuth provider
-# trusts that header and signs the owner into their seeded Cap account with no email
-# code; the login page auto-triggers it, so the owner never sees the code screen.
-# Node lowercases header names. The email is the SAME identity the owner seed
-# creates below, so a fresh instance (any owner) works with no per-box config.
-# (The "Cap Pro" upsell + onboarding are removed in the image itself now — this
-# build has NEXT_PUBLIC_IS_CAP unset, and the seed marks users onboarded.)
+# router is the sole authority). Cap's "trusted-proxy" NextAuth provider (upstream
+# since CapSoftware/cap#2060) trusts that header plus X-Trusted-Proxy-Secret, which
+# Caddy adds to the owner's requests, and signs the owner into their seeded Cap
+# account with no email code; our patch makes the login page trigger it, so the
+# owner never sees the code screen. Node lowercases header names. The email is the
+# SAME identity the owner seed creates below, so a fresh instance (any owner) works
+# with no per-box config. (The "Cap Pro" usage button is hidden by our other patch,
+# and the seed marks users onboarded.)
 export TRUSTED_PROXY_AUTH_HEADER="x-openhost-is-owner"
 export TRUSTED_PROXY_AUTH_EMAIL="${OWNER_EMAIL}"
+export TRUSTED_PROXY_AUTH_SECRET
 
 # --- Cap web. Runs migrations + S3 bucket setup itself on boot. ---
 log "starting Cap web — it will run DB migrations and create the S3 bucket"

@@ -14,8 +14,9 @@ your own compute. No signup, no third-party database, no external S3, no upsell.
 **[▶ Watch the 3-min demo](https://www.loom.com/share/7410eab7eb1b45d4a5f0daca95d444ac)** — one-click deploy → instant sign-in → record + share, all on your own compute. (Bowei tested it — works great.)
 
 **Owner sign-in is instant.** OpenHost already knows who you are, so this build signs the
-compute-space owner straight into Cap — no email code, no signup. First boot also skips
-onboarding and hides the "Cap Pro" upsell (self-host has no plans).
+compute-space owner straight into Cap — no email code, no signup. Caddy vouches for the owner
+to Cap's trusted-proxy sign-in with a shared secret generated on first boot. First boot also
+skips onboarding, and the "Cap Pro" upsell is hidden (self-host has no plans).
 
 ## What's in the box
 
@@ -34,21 +35,38 @@ OpenHost router (TLS + owner auth)
   └─────────────────────────────────────────────┘
 ```
 
-- **Cap web** — our fork's build
-  ([`carlkho-minerva/cap-web`](https://github.com/CarlKho-Minerva/cap/tree/carl/openhost-selfhost),
-  built native amd64+arm64 by the fork's GitHub Action), run on a glibc base. Identical to
-  upstream [Cap](https://github.com/CapSoftware/cap) except for two self-host changes:
-  trusted-proxy SSO auto-login (owner signs in with no email code) and the "Cap Pro" upsell
-  hidden off Cap Cloud. Records in-browser via `getDisplayMedia`/`MediaRecorder`, converts to
-  MP4 client-side, uploads to S3.
+- **Cap web** — upstream [Cap](https://github.com/CapSoftware/cap)'s web app, built in our
+  Dockerfile from a release (see "How the image is built"), with two small patches for
+  self-hosting behind OpenHost: the login page signs the owner in through Cap's trusted-proxy
+  provider (no email code), and the "Cap Pro" usage button is hidden off Cap Cloud. Records
+  in-browser via `getDisplayMedia`/`MediaRecorder`, converts to MP4 client-side, uploads to S3.
 - **MySQL 8** — the database Cap officially targets (its migrations use JSON-function
   generated columns that MariaDB rejects). Cap runs its own migrations on boot.
 - **MinIO** — S3-compatible object store for the videos. Cap creates + policies the
   bucket on boot.
 - **Caddy** — fronts both on the single routed port and fixes the presigned-URL host
   so share links play for logged-out viewers.
-- **media-server** — Cap's official Bun + FFmpeg service; transcodes recordings to HLS so
-  shared videos start fast, and generates thumbnails.
+- **media-server** — Cap's official Bun + FFmpeg service, built from the same Cap release;
+  transcodes recordings to HLS so shared videos start fast, and generates thumbnails.
+
+## How the image is built
+
+The Dockerfile builds Cap from source rather than pulling a prebuilt Cap image (upstream's
+`ghcr.io/capsoftware/cap-web` is only published as `latest` from main, not per release):
+
+1. Fetch [CapSoftware/cap](https://github.com/CapSoftware/cap) at the commit of a release tag
+   (`ARG CAP_COMMIT`, currently `cap-v0.6.3`) and apply [`patches/`](patches/) with `git apply`.
+2. Build the web app like upstream's `apps/web/Dockerfile` (`bun install --frozen-lockfile`,
+   `bun run build:web`, Next.js standalone output), but on Debian (glibc) so its native modules
+   match the Ubuntu runtime.
+3. Build the media-server like upstream's `apps/media-server/Dockerfile`, from the same commit.
+4. Copy both into an Ubuntu 24.04 runtime with MySQL 8, Node 24, MinIO and Caddy (each pinned
+   by version and checksum).
+
+To update Cap: set `CAP_COMMIT` to a newer release tag's commit (`git ls-remote
+https://github.com/CapSoftware/cap refs/tags/cap-v<version>`), check the patches still apply,
+and let CI build and test it. The patches are the only changes we make to Cap's source; the
+trusted-proxy sign-in provider itself is upstream (`docs/trusted-proxy-auth.md` there).
 
 ## Deploy
 
