@@ -2,6 +2,7 @@ from urllib.parse import urlparse
 
 import requests
 from openhost_test_harness import OpenhostStack
+from playwright.sync_api import Page
 
 HTML = {"Accept": "text/html"}
 
@@ -45,4 +46,14 @@ def test_public_url_from_zone(stack: OpenhostStack) -> None:
 def test_data_in_app_data(stack: OpenhostStack) -> None:
     # MySQL's data and the generated secrets live in the app data dir, so they're backed up and survive redeploys.
     assert (stack.data_dir / "mysql8").is_dir(), sorted(p.name for p in stack.data_dir.iterdir())
-    assert (stack.data_dir / "secrets.env").is_file()
+    secrets = (stack.data_dir / "secrets.env").read_text()
+    # Appended on boot when missing, so installs from before trusted-proxy auth needed it get one too.
+    assert "\nTRUSTED_PROXY_AUTH_SECRET=" in secrets, "secrets.env has no TRUSTED_PROXY_AUTH_SECRET"
+
+
+def test_login_page_signs_owner_in(stack: OpenhostStack, cap_session: requests.Session, page: Page) -> None:
+    # patches/0001: Cap's login page starts the trusted-proxy sign-in itself, so the owner opening the dashboard is sent
+    # to /login and straight back, with no email code. (cap_session waits for the owner's account to be seeded.)
+    stack.playwright_login(page)
+    page.goto(f"{stack.url}/dashboard")
+    page.wait_for_url(lambda url: urlparse(url).path.startswith("/dashboard"), timeout=90_000)

@@ -7,21 +7,54 @@
 #
 # Cap officially requires MySQL 8 — its migrations use JSON-function GENERATED
 # columns that MariaDB rejects — so we run on a glibc base (Ubuntu) with real
-# mysql-server, and reuse Cap's prebuilt (pure-JS) web app artifacts rather than
-# rebuilding the monorepo from source.
+# mysql-server. Cap's web app and media-server are built here from an upstream
+# release, fetched by commit, with our small patches (patches/) applied.
 
-# --- Cap web app: OUR fork's build (CarlKho-Minerva/cap @ carl/openhost-selfhost) ---
-# Built natively (amd64+arm64) by the fork's "Docker Build Web" GitHub Action from
-# apps/web/Dockerfile and pushed to ghcr. Differs from upstream CapSoftware/cap only
-# by the OpenHost self-host changes: trusted-proxy SSO auto-login (no email code) and
-# the "Cap Pro" upsell hidden off Cap Cloud (NEXT_PUBLIC_IS_CAP unset at build).
-# Pinned by the multi-arch index digest so a redeploy can't silently change Cap or
-# re-run migrations. To update: re-run the Action, then bump this digest deliberately.
-FROM ghcr.io/carlkho-minerva/cap-web@sha256:a6808d48125cd1d6b342d6a4edb59fdfdc271a29f95feaf38cd5767e9d2ce1ca AS capweb
+# Upstream release we build: CapSoftware/cap tag cap-v0.6.3. Fetched by commit, so a
+# moved tag can't change what we build; bump both together.
+ARG CAP_COMMIT=029aa29a4c1cebf66f585829aef5ff8dbbca908c
 
-# --- Cap's official media-server (Bun + FFmpeg): transcoding, HLS, thumbnails, Loom import ---
-# Pinned to the digest that was `:latest` as of 2026-07-17 (see cap-web note above).
-FROM ghcr.io/capsoftware/cap-media-server@sha256:43587203aa3be503ab290fe8e6fbb32da7916dba56326044b44f99adbc8cdf10 AS mediaserver
+FROM docker.io/oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d AS bun
+
+# --- Cap's source at CAP_COMMIT, with patches/ applied ---
+FROM docker.io/library/node:24.23.0-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS capsrc
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+ARG CAP_COMMIT
+WORKDIR /src
+COPY patches/ /patches/
+RUN git init -q \
+    && git fetch -q --depth 1 https://github.com/CapSoftware/cap.git "${CAP_COMMIT}" \
+    && git checkout -q FETCH_HEAD \
+    && test "$(git rev-parse HEAD)" = "${CAP_COMMIT}" \
+    && for p in /patches/*.patch; do echo "applying $p"; git apply "$p"; done \
+    && rm -rf .git
+
+# --- Cap web app (Next.js standalone), built like upstream's apps/web/Dockerfile but on
+#     glibc (Debian) instead of Alpine, so its native modules (sharp, ...) match the runtime ---
+FROM capsrc AS capweb-build
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+# The same .env upstream's "Docker Build Web" workflow writes before building.
+RUN printf 'WEB_URL=http://localhost:3000\nNEXT_PUBLIC_DOCKER_BUILD=true\n' > .env \
+    && bun install --frozen-lockfile
+ENV NEXT_PUBLIC_DOCKER_BUILD=true NEXT_PUBLIC_WEB_URL=http://localhost:3000 NEXT_TELEMETRY_DISABLED=1
+# Needs more memory than the app runs with: see build_memory_mb in openhost.toml.
+RUN bun run build:web \
+    && mkdir -p /app/apps/web/.next \
+    && cp -a apps/web/.next/standalone/. /app/ \
+    && cp -a apps/web/.next/static /app/apps/web/.next/static \
+    && cp -a apps/web/public /app/apps/web/public \
+    && cp -a packages/database/migrations /app/apps/web/migrations
+
+# --- Cap's media-server (Bun + FFmpeg): transcoding, HLS, thumbnails, Loom import ---
+#     Built like upstream's apps/media-server/Dockerfile (minus its test run), from the same commit.
+FROM bun AS mediaserver
+WORKDIR /app
+COPY --from=capsrc /src/apps/media-server/package.json /src/apps/media-server/bun.lock ./
+RUN bun install --frozen-lockfile --production
+COPY --from=capsrc /src/apps/media-server/src ./src
+COPY --from=capsrc /src/apps/media-server/capcodec.md ./capcodec.md
 
 # --- glibc runtime: MySQL 8 + Node 24 + MinIO + Caddy ---
 FROM ubuntu:24.04
@@ -71,16 +104,14 @@ RUN set -eux; \
     tar -xzf /tmp/caddy.tgz -C /usr/local/bin caddy; rm /tmp/caddy.tgz; caddy version
 
 # Cap's web app (standalone) lives at /app (server at /app/apps/web/server.js).
-COPY --from=capweb /app /app
-
-# Next's image optimizer needs a glibc-native sharp (the copied one is musl).
-RUN cd /app && npm install --no-audit --no-fund sharp@0.34.5 \
-    && node -e "require('sharp'); console.log('sharp glibc OK')"
+# Built on glibc, so the sharp it ships (for Next's image optimizer) loads here.
+COPY --from=capweb-build /app /app
+RUN cd /app && node -e "require('sharp'); console.log('sharp OK')"
 
 # Bundled media-server: copy the Bun runtime + the app. Both stages are glibc
 # (Debian/Ubuntu), so the native node-av addon is ABI-compatible; it uses the
 # system ffmpeg installed above. Runs as a loopback process on :3456.
-COPY --from=mediaserver /usr/local/bin/bun /usr/local/bin/bun
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 COPY --from=mediaserver /app /opt/media-server
 
 COPY Caddyfile /etc/caddy/Caddyfile

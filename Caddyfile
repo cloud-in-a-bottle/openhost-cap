@@ -1,9 +1,19 @@
 # Front proxy on the single OpenHost-routed port (:8080). The router terminates
-# TLS and forwards plain HTTP here. {$CAP_PUBLIC_HOST} and {$CAP_PUBLIC_SCHEME} are
-# injected by entrypoint.sh.
+# TLS and forwards plain HTTP here. {$CAP_PUBLIC_HOST}, {$CAP_PUBLIC_SCHEME} and
+# {$TRUSTED_PROXY_AUTH_SECRET} are injected by entrypoint.sh.
 {
 	admin off
 	auto_https off
+}
+
+# Headers for every request proxied to Cap (Next.js). Pin proto + Host to the public origin.
+# Host is set (not just X-Forwarded-Host) because @vercel/firewall builds
+# https://<Host>/.well-known/vercel/... — with the raw host-mapped port it dies
+# (ECONNREFUSED); with the real public host it reaches the 404 handler below.
+(cap_upstream) {
+	header_up Host {$CAP_PUBLIC_HOST}
+	header_up X-Forwarded-Proto {$CAP_PUBLIC_SCHEME}
+	header_up X-Forwarded-Host {$CAP_PUBLIC_HOST}
 }
 
 :8080 {
@@ -37,15 +47,23 @@
 		respond 404
 	}
 
-	# Everything else -> Cap (Next.js). Pin proto + Host to the public origin.
-	# Host is set (not just X-Forwarded-Host) because @vercel/firewall builds
-	# https://<Host>/.well-known/vercel/... — with the raw host-mapped port it dies
-	# (ECONNREFUSED); with the real public host it reaches the 404 handler above.
+	# Owner SSO: Cap's "trusted-proxy" sign-in needs both X-OpenHost-Is-Owner: true
+	# (set by the router only for the authenticated owner; it strips client copies)
+	# and X-Trusted-Proxy-Secret, a shared secret only this proxy knows. Send the
+	# secret on the owner's requests only, overwriting any client-sent copy.
+	@owner header X-OpenHost-Is-Owner true
+	handle @owner {
+		reverse_proxy 127.0.0.1:3000 {
+			import cap_upstream
+			header_up X-Trusted-Proxy-Secret {$TRUSTED_PROXY_AUTH_SECRET}
+		}
+	}
+
+	# Everything else -> Cap, with any client-sent secret header removed.
 	handle {
 		reverse_proxy 127.0.0.1:3000 {
-			header_up Host {$CAP_PUBLIC_HOST}
-			header_up X-Forwarded-Proto {$CAP_PUBLIC_SCHEME}
-			header_up X-Forwarded-Host {$CAP_PUBLIC_HOST}
+			import cap_upstream
+			header_up -X-Trusted-Proxy-Secret
 		}
 	}
 }
