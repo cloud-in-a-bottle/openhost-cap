@@ -46,6 +46,9 @@ public_paths = [
 [resources]
 # Large instance is ~8 GiB / 4 vCPU — leave headroom for the router + default apps.
 memory_mb = 4096
+# Building the image compiles Cap's web app (next build), which needs more than the
+# runtime limit; installs normally pull the prebuilt image and skip the build.
+build_memory_mb = 8192
 cpu_cores = 2.0
 
 [data]

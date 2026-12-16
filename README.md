@@ -58,7 +58,8 @@ The Dockerfile builds Cap from source rather than pulling a prebuilt Cap image (
    (`ARG CAP_COMMIT`, currently `cap-v0.6.3`) and apply [`patches/`](patches/) with `git apply`.
 2. Build the web app like upstream's `apps/web/Dockerfile` (`bun install --frozen-lockfile`,
    `bun run build:web`, Next.js standalone output), but on Debian (glibc) so its native modules
-   match the Ubuntu runtime.
+   match the Ubuntu runtime. This needs more memory than Cap runs with, so `openhost.toml`
+   sets `build_memory_mb = 8192` for the build alone (`memory_mb` stays 4096).
 3. Build the media-server like upstream's `apps/media-server/Dockerfile`, from the same commit.
 4. Copy both into an Ubuntu 24.04 runtime with MySQL 8, Node 24, MinIO and Caddy (each pinned
    by version and checksum).
